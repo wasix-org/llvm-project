@@ -197,6 +197,13 @@ void wasm::Linker::ConstructJob(Compilation &C, const JobAction &JA,
 
   ToolChain.AddFilePathLibArgs(Args, CmdArgs);
 
+  // A WASIX v2 shared library takes libc and libc++ from the main program: two
+  // copies in one process do not share their heap, stdio or thread state. It
+  // needs no startup file either, as the dynamic linker runs its constructors.
+  // The compiler-rt builtins have no state, so it does get its own.
+  bool IsWASIXv2Shared = TargetIsWASIXv2(ToolChain.getTriple()) &&
+                         Args.hasArg(options::OPT_shared);
+
   bool IsCommand = true;
   const char *Crt1;
   const char *Entry = nullptr;
@@ -233,9 +240,11 @@ void wasm::Linker::ConstructJob(Compilation &C, const JobAction &JA,
     Entry = "_initialize";
   }
 
-  if (!Args.hasArg(options::OPT_nostdlib, options::OPT_nostartfiles))
+  if (IsWASIXv2Shared)
+    CmdArgs.push_back("--no-entry");
+  else if (!Args.hasArg(options::OPT_nostdlib, options::OPT_nostartfiles))
     CmdArgs.push_back(Args.MakeArgString(ToolChain.GetFilePath(Crt1)));
-  if (Entry) {
+  if (Entry && !IsWASIXv2Shared) {
     CmdArgs.push_back(Args.MakeArgString("--entry"));
     CmdArgs.push_back(Args.MakeArgString(Entry));
   }
@@ -249,13 +258,15 @@ void wasm::Linker::ConstructJob(Compilation &C, const JobAction &JA,
     CmdArgs.push_back("--shared-memory");
 
   if (!Args.hasArg(options::OPT_nostdlib, options::OPT_nodefaultlibs)) {
-    if (ToolChain.ShouldLinkCXXStdlib(Args))
-      ToolChain.AddCXXStdlibLibArgs(Args, CmdArgs);
+    if (!IsWASIXv2Shared) {
+      if (ToolChain.ShouldLinkCXXStdlib(Args))
+        ToolChain.AddCXXStdlibLibArgs(Args, CmdArgs);
 
-    if (WantsPthread(ToolChain.getTriple(), Args))
-      CmdArgs.push_back("-lpthread");
+      if (WantsPthread(ToolChain.getTriple(), Args))
+        CmdArgs.push_back("-lpthread");
 
-    CmdArgs.push_back("-lc");
+      CmdArgs.push_back("-lc");
+    }
     AddRunTimeLibs(ToolChain, ToolChain.getDriver(), CmdArgs, Args);
   }
 

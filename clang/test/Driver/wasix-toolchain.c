@@ -72,6 +72,21 @@
 // LINK_V2-SAME: "--shared-memory"
 // LINK_V2-SAME: "-lpthread"
 
+// A shared library uses the main program's libc and libc++, so the driver adds
+// neither of them, nor a startup file.
+// RUN: %clangxx -### --target=wasm32-wasixv2 --sysroot=/foo -shared %s 2>&1 \
+// RUN:   | FileCheck -check-prefix=LINK_SHARED %s
+// LINK_SHARED: wasm-ld
+// LINK_SHARED-NOT: crt1
+// LINK_SHARED-NOT: "--entry"
+// LINK_SHARED: "--no-entry"
+// LINK_SHARED-SAME: "-shared"
+// LINK_SHARED-NOT: "-lc++"
+// LINK_SHARED-NOT: "-lc++abi"
+// LINK_SHARED-NOT: "-lpthread"
+// LINK_SHARED-NOT: "-lc"
+// LINK_SHARED: libclang_rt.builtins
+
 // User stack size appears after the default, so it wins in wasm-ld.
 // RUN: %clang -### --target=wasm32-wasixv2 --sysroot=/foo -Wl,-z,stack-size=65536 %s 2>&1 \
 // RUN:   | FileCheck -check-prefix=LINK_STACK %s
