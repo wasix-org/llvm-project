@@ -1,7 +1,7 @@
 ## Based on lld/test/ELF/dynamic-list.s and lld/test/ELF/export-dynamic-symbol.s
 
 # RUN: rm -rf %t && split-file %s %t && cd %t
-# RUN: llvm-mc -filetype=obj -triple=wasm32-unknown-unknown a.s -o a.o
+# RUN: llvm-mc -filetype=obj -triple=wasm32-unknown-unknown -mattr=+exception-handling a.s -o a.o
 # RUN: llvm-mc -filetype=obj -triple=wasm32-unknown-unknown main.s -o main.o
 
 ## --dynamic-list implies -Bsymbolic. References to the symbols in the list, also
@@ -37,6 +37,18 @@
 # NONWEAK:        - Module:          GOT.mem
 # NONWEAK-NEXT:     Field:           weak
 # IMPORT:       - Type:            FUNCTION
+
+## A pattern doesn't match the linker's own symbols, and references to tags don't
+## go through an import.
+# RUN: wasm-ld -s --experimental-pic -shared '--export-dynamic-symbol=*' a.o -o all.so
+# RUN: obj2yaml all.so | FileCheck %s --check-prefix=ALL
+# ALL:       - Type:            IMPORT
+# ALL-NOT:       Field:           {{__wasm_call_ctors|tag|hidden}}
+# ALL:           Field:           foo
+# ALL-NOT:       Field:           {{__wasm_call_ctors|tag|hidden}}
+# ALL:       - Type:            FUNCTION
+# ALL:       - Type:            EXPORT
+# ALL:         - Name:            tag
 
 ## The symbols are exported, unlike the others with --no-export-dynamic.
 # RUN: wasm-ld -s --experimental-pic -shared --no-export-dynamic --dynamic-list=a.list a.o -o 6.so
@@ -117,6 +129,17 @@ own_use:
   global.get own@GOT
   global.get bar@GOT
   global.get weak@GOT
+  end_function
+
+.tagtype tag i32
+.globl tag
+tag:
+
+.globl throw
+throw:
+  .functype throw (i32) -> ()
+  local.get 0
+  throw tag
   end_function
 
 .globl bar

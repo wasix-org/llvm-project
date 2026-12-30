@@ -576,9 +576,15 @@ static void readConfigs(opt::InputArgList &args) {
       hasZOption(args, "muldefs") ||
       args.hasFlag(OPT_allow_multiple_definition,
                    OPT_no_allow_multiple_definition, false);
-  if (auto *arg = args.getLastArg(OPT_Bno_symbolic, OPT_Bsymbolic_non_weak,
-                                  OPT_Bsymbolic)) {
-    if (arg->getOption().matches(OPT_Bsymbolic_non_weak))
+  if (auto *arg =
+          args.getLastArg(OPT_Bno_symbolic, OPT_Bsymbolic_non_weak_functions,
+                          OPT_Bsymbolic_functions, OPT_Bsymbolic_non_weak,
+                          OPT_Bsymbolic)) {
+    if (arg->getOption().matches(OPT_Bsymbolic_non_weak_functions))
+      ctx.arg.bsymbolic = BsymbolicKind::NonWeakFunctions;
+    else if (arg->getOption().matches(OPT_Bsymbolic_functions))
+      ctx.arg.bsymbolic = BsymbolicKind::Functions;
+    else if (arg->getOption().matches(OPT_Bsymbolic_non_weak))
       ctx.arg.bsymbolic = BsymbolicKind::NonWeak;
     else if (arg->getOption().matches(OPT_Bsymbolic))
       ctx.arg.bsymbolic = BsymbolicKind::All;
@@ -872,10 +878,10 @@ static void checkOptions(opt::InputArgList &args) {
   }
 
   if (ctx.arg.bsymbolic != BsymbolicKind::None && !ctx.arg.shared) {
-    warn(Twine(ctx.arg.bsymbolic == BsymbolicKind::All
-                   ? "-Bsymbolic"
-                   : "-Bsymbolic-non-weak") +
-         " is only meaningful when combined with -shared");
+    auto *arg = args.getLastArg(OPT_Bsymbolic_non_weak_functions,
+                                OPT_Bsymbolic_functions, OPT_Bsymbolic_non_weak,
+                                OPT_Bsymbolic);
+    warn(arg->getSpelling() + " is only meaningful when combined with -shared");
   }
 
   if (ctx.isPic) {
@@ -911,18 +917,72 @@ static Symbol *handleUndefined(StringRef name, const char *option) {
   return sym;
 }
 
+// Calls fn for each symbol that a shared library refers to, with whether the
+// library needs a definition from elsewhere: it has none of its own, and the
+// reference isn't weak.
+static void
+forEachDynamicReference(const SharedFile &file,
+                        llvm::function_ref<void(StringRef, bool)> fn) {
+  const WasmObjectFile &obj = *file.getWasmObj();
+  llvm::StringSet<> optional;
+  for (const WasmExport &exp : obj.exports())
+    optional.insert(exp.Name);
+  for (const WasmDylinkImportInfo &info : obj.dylinkInfo().ImportInfo)
+    if (info.Flags & WASM_SYMBOL_BINDING_WEAK)
+      optional.insert(info.Field);
+  for (const WasmImport &imp : obj.imports())
+    if (imp.Module == "GOT.mem" || imp.Module == "GOT.func" ||
+        (imp.Module == defaultModule && (imp.Kind == WASM_EXTERNAL_FUNCTION ||
+                                         imp.Kind == WASM_EXTERNAL_TAG)))
+      fn(imp.Field, !optional.contains(imp.Field));
+}
+
 // An executable exports the symbols that the shared libraries it is linked
-// against refer to, as the ELF linker does. With --export-all there is nothing
-// left to do.
+// against refer to, as the ELF linker does, unless they are hidden. With
+// --export-all they are exported anyway, but archive members are not extracted
+// for them.
 static void exportSymbolsUsedBySharedFiles() {
   if (ctx.arg.shared || ctx.arg.relocatable || ctx.arg.exportAll)
     return;
   for (const SharedFile *file : ctx.sharedFiles)
-    for (const WasmImport &imp : file->getWasmObj()->imports())
-      if (imp.Module == "GOT.mem" || imp.Module == "GOT.func" ||
-          (imp.Module == defaultModule && (imp.Kind == WASM_EXTERNAL_FUNCTION ||
-                                           imp.Kind == WASM_EXTERNAL_TAG)))
-        ctx.arg.exportedSymbols.insert(imp.Field);
+    forEachDynamicReference(*file, [](StringRef name, bool required) {
+      Symbol *sym = symtab->find(name);
+      if (!sym)
+        return;
+      if (auto *lazySym = dyn_cast<LazySymbol>(sym); lazySym && required)
+        lazySym->extract();
+      sym->inDynamicList = true;
+    });
+}
+
+// Report the references of shared libraries to hidden symbols. Like the ELF
+// linker, this only looks at libraries whose dependencies are all known, as an
+// unknown one may have the definition.
+static void checkSymbolsUsedBySharedFiles() {
+  if (ctx.arg.shared || ctx.arg.relocatable)
+    return;
+  llvm::StringSet<> soNames, dsoDefined;
+  for (const SharedFile *file : ctx.sharedFiles) {
+    soNames.insert(sys::path::filename(file->getName()));
+    for (const WasmExport &exp : file->getWasmObj()->exports())
+      dsoDefined.insert(exp.Name);
+  }
+  for (const SharedFile *file : ctx.sharedFiles) {
+    if (!llvm::all_of(
+            file->getWasmObj()->dylinkInfo().Needed,
+            [&](StringRef needed) { return soNames.contains(needed); }))
+      continue;
+    llvm::StringSet<> seen;
+    forEachDynamicReference(*file, [&](StringRef name, bool required) {
+      Symbol *sym = symtab->find(name);
+      if (required && sym && sym->isDefined() && !sym->isExported() &&
+          !ctx.arg.exportedSymbols.count(name) && !dsoDefined.contains(name) &&
+          seen.insert(name).second)
+        error("non-exported symbol '" + toString(*sym) + "' in '" +
+              toString(sym->getFile()) + "' is referenced by DSO '" +
+              toString(file) + "'");
+    });
+  }
 }
 
 // Set Symbol::inDynamicList. This happens before LTO, which has to keep these
@@ -937,8 +997,9 @@ static void handleDynamicList() {
   }
   if (globs.empty())
     return;
+  // A pattern isn't meant for the linker's own symbols, which have no file.
   for (Symbol *sym : symtab->symbols())
-    if (globs.match(sym->getName()))
+    if (sym->getFile() && globs.match(sym->getName()))
       sym->inDynamicList = true;
 }
 
@@ -1539,6 +1600,9 @@ void LinkerDriver::linkerMain(ArrayRef<const char *> argsArr) {
   // We process the stub libraries once beofore LTO to ensure that any possible
   // required exports are preserved by the LTO process.
   processStubLibrariesPreLTO();
+
+  // LTO may remove hidden symbols.
+  checkSymbolsUsedBySharedFiles();
 
   // Do link-time optimization if given files are LLVM bitcode files.
   // This compiles bitcode files into real object files.

@@ -33,10 +33,25 @@ static bool requiresGOTAccess(const Symbol *sym) {
   // dynamic list asks for it.
   if (!ctx.arg.shared)
     return false;
-  if (ctx.arg.bsymbolic == BsymbolicKind::All ||
-      (ctx.arg.bsymbolic == BsymbolicKind::NonWeak && !sym->isWeak()))
-    return sym->inDynamicList;
-  return true;
+  switch (ctx.arg.bsymbolic) {
+  case BsymbolicKind::None:
+    return true;
+  case BsymbolicKind::NonWeakFunctions:
+    if (!isa<FunctionSymbol>(sym) || sym->isWeak())
+      return true;
+    break;
+  case BsymbolicKind::Functions:
+    if (!isa<FunctionSymbol>(sym))
+      return true;
+    break;
+  case BsymbolicKind::NonWeak:
+    if (sym->isWeak())
+      return true;
+    break;
+  case BsymbolicKind::All:
+    break;
+  }
+  return sym->inDynamicList;
 }
 
 static bool allowUndefined(const Symbol* sym) {

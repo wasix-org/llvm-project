@@ -41,8 +41,8 @@ class TableSymbol;
 // For --unresolved-symbols.
 enum class UnresolvedPolicy { ReportError, Warn, Ignore, ImportDynamic };
 
-// For -Bno-symbolic, -Bsymbolic-non-weak, -Bsymbolic.
-enum class BsymbolicKind { None, NonWeak, All };
+// For -Bno-symbolic and -Bsymbolic*.
+enum class BsymbolicKind { None, NonWeakFunctions, Functions, NonWeak, All };
 
 // For --build-id.
 enum class BuildIdKind { None, Fast, Sha1, Hexstring, Uuid };

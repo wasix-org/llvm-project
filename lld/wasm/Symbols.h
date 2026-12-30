@@ -167,9 +167,10 @@ public:
   // -e/--export command line flag)
   bool forceExport : 1;
 
-  // True if this symbol is named by --dynamic-list or --export-dynamic-symbol*.
-  // An executable exports it. A shared library exports it too, and refers to it
-  // through an import even if it defines it, so that another module's
+  // True if this symbol is named by --dynamic-list or --export-dynamic-symbol*,
+  // or if a shared library on the command line refers to it. An executable
+  // exports it, unless it is hidden. A shared library exports it too, and refers
+  // to it through an import even if it defines it, so that another module's
   // definition can replace its own.
   bool inDynamicList : 1;
 

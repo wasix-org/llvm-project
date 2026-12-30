@@ -724,10 +724,12 @@ static bool shouldImport(Symbol *sym) {
   if (!sym->isUsedInRegularObj)
     return false;
 
-  // When a symbol is weakly defined in a shared library, or is in the dynamic
-  // list, we need to allow it to be overridden by another module so need to
-  // both import and export the symbol.
-  if (ctx.arg.shared && (sym->isWeak() || sym->inDynamicList) &&
+  // When a symbol is weakly defined in a shared library, or is a function in the
+  // dynamic list, we need to allow it to be overridden by another module so need
+  // to both import and export the symbol. References to a tag or a wasm global
+  // always use the definition, so importing one would have no effect.
+  if (ctx.arg.shared &&
+      (sym->isWeak() || (sym->inDynamicList && isa<FunctionSymbol>(sym))) &&
       !sym->isUndefined() && !sym->isHidden())
     return true;
   if (sym->isShared())

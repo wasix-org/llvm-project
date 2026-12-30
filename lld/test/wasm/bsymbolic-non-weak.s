@@ -18,6 +18,14 @@
 # RUN: wasm-ld -s --experimental-pic -shared %t.o -o %t4.so
 # RUN: cmp %t3.so %t4.so
 
+## -Bsymbolic-functions and -Bsymbolic-non-weak-functions do so for functions.
+# RUN: wasm-ld -s --experimental-pic -shared -Bsymbolic-functions %t.o -o %t5.so
+# RUN: obj2yaml %t5.so | FileCheck --check-prefixes=FUNCS,ALLFUNCS %s
+# RUN: wasm-ld -s --experimental-pic -shared -Bsymbolic-non-weak-functions %t.o -o %t6.so
+# RUN: obj2yaml %t6.so | FileCheck --check-prefixes=FUNCS,NONWEAKFUNCS %s
+# RUN: wasm-ld --no-entry -Bsymbolic -Bsymbolic-functions %t.o -o %t.wasm 2>&1 | FileCheck --check-prefix=WARN2 %s
+# WARN2: warning: -Bsymbolic-functions is only meaningful when combined with -shared
+
 # CHECK:      - Type:            IMPORT
 # CHECK-NOT:      Field:           {{func|data}}{{$}}
 # CHECK:          Field:           weak_func
@@ -30,6 +38,17 @@
 # CHECK-NEXT:     Field:           weak_data
 # CHECK-NOT:      Field:           {{func|data}}{{$}}
 # CHECK:      - Type:            FUNCTION
+
+# FUNCS:             - Type:            IMPORT
+# ALLFUNCS-NOT:        - Module:          GOT.func
+# NONWEAKFUNCS:        - Module:          GOT.func
+# NONWEAKFUNCS-NEXT:     Field:           weak_func
+# NONWEAKFUNCS-NOT:    - Module:          GOT.func
+# FUNCS:               - Module:          GOT.mem
+# FUNCS-NEXT:            Field:           data
+# FUNCS:               - Module:          GOT.mem
+# FUNCS-NEXT:            Field:           weak_data
+# FUNCS:             - Type:            FUNCTION
 
 # SYMBOLIC:      - Type:            IMPORT
 # SYMBOLIC-NOT:    - Module:          GOT.
