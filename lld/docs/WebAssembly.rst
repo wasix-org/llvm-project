@@ -47,7 +47,31 @@ WebAssembly-specific options:
 
   When building an executable, export any non-hidden symbols.  By default only
   the entry point and any symbols marked as exports (either via the command line
-  or via the `export-name` source attribute) are exported.
+  or via the `export-name` source attribute) are exported.  Symbols that the
+  shared libraries on the command line refer to are exported as well.
+
+.. option:: --export-dynamic-symbol=<glob>
+
+  When building an executable, export the non-hidden symbols that match.  When
+  building a shared library, don't bind references to them, including direct
+  calls, to the definitions within the library.
+
+.. option:: --export-dynamic-symbol-list=<file>
+
+  Apply ``--export-dynamic-symbol`` to each pattern in the file.  The format is
+  the one of the ELF linkers: ``{ foo; bar*; };``.
+
+.. option:: --dynamic-list=<file>
+
+  Like ``--export-dynamic-symbol-list``, but also implies ``-Bsymbolic`` when
+  building a shared library.
+
+.. option:: -Bsymbolic, -Bsymbolic-non-weak, -Bno-symbolic
+
+  When building a shared library, bind references to the addresses of symbols
+  defined within the library to these definitions, for all symbols, for those
+  that are not weak, or for none (the default).  Direct calls are always bound
+  this way, unless the function is weak.
 
 .. option:: --global-base=<value>
 

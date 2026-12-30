@@ -724,11 +724,11 @@ static bool shouldImport(Symbol *sym) {
   if (!sym->isUsedInRegularObj)
     return false;
 
-  // When a symbol is weakly defined in a shared library we need to allow
-  // it to be overridden by another module so need to both import
-  // and export the symbol.
-  if (ctx.arg.shared && sym->isWeak() && !sym->isUndefined() &&
-      !sym->isHidden())
+  // When a symbol is weakly defined in a shared library, or is in the dynamic
+  // list, we need to allow it to be overridden by another module so need to
+  // both import and export the symbol.
+  if (ctx.arg.shared && (sym->isWeak() || sym->inDynamicList) &&
+      !sym->isUndefined() && !sym->isHidden())
     return true;
   if (sym->isShared())
     return true;

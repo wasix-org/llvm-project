@@ -141,8 +141,8 @@ protected:
   Symbol(StringRef name, Kind k, uint32_t flags, InputFile *f)
       : name(name), file(f), symbolKind(k), referenced(!ctx.arg.gcSections),
         requiresGOT(false), isUsedInRegularObj(false), forceExport(false),
-        forceImport(false), canInline(false), traced(false), isStub(false),
-        flags(flags) {}
+        inDynamicList(false), forceImport(false), canInline(false),
+        traced(false), isStub(false), flags(flags) {}
 
   StringRef name;
   InputFile *file;
@@ -166,6 +166,12 @@ public:
   // True if this symbol is explicitly marked for export (i.e. via the
   // -e/--export command line flag)
   bool forceExport : 1;
+
+  // True if this symbol is named by --dynamic-list or --export-dynamic-symbol*.
+  // An executable exports it. A shared library exports it too, and refers to it
+  // through an import even if it defines it, so that another module's
+  // definition can replace its own.
+  bool inDynamicList : 1;
 
   bool forceImport : 1;
 
@@ -578,6 +584,7 @@ T *replaceSymbol(Symbol *s, ArgT &&... arg) {
   T *s2 = new (s) T(std::forward<ArgT>(arg)...);
   s2->isUsedInRegularObj = symCopy.isUsedInRegularObj;
   s2->forceExport = symCopy.forceExport;
+  s2->inDynamicList = symCopy.inDynamicList;
   s2->forceImport = symCopy.forceImport;
   s2->canInline = symCopy.canInline;
   s2->traced = symCopy.traced;

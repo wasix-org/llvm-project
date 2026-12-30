@@ -41,6 +41,9 @@ class TableSymbol;
 // For --unresolved-symbols.
 enum class UnresolvedPolicy { ReportError, Warn, Ignore, ImportDynamic };
 
+// For -Bno-symbolic, -Bsymbolic-non-weak, -Bsymbolic.
+enum class BsymbolicKind { None, NonWeak, All };
+
 // For --build-id.
 enum class BuildIdKind { None, Fast, Sha1, Hexstring, Uuid };
 
@@ -50,7 +53,7 @@ enum class BuildIdKind { None, Fast, Sha1, Hexstring, Uuid };
 // Most fields are initialized by the driver.
 struct Config {
   bool allowMultipleDefinition;
-  bool bsymbolic;
+  BsymbolicKind bsymbolic = BsymbolicKind::None;
   bool checkFeatures;
   bool compressRelocations;
   bool demangle;
@@ -125,6 +128,7 @@ struct Config {
   llvm::StringSet<> allowUndefinedSymbols;
   llvm::StringSet<> exportedSymbols;
   std::vector<llvm::StringRef> requiredExports;
+  std::vector<llvm::StringRef> dynamicList;
   llvm::SmallVector<llvm::StringRef, 0> searchPaths;
   llvm::SmallVector<llvm::StringRef, 0> rpath;
   llvm::CachePruningPolicy thinLTOCachePolicy;

@@ -26,10 +26,16 @@ static bool requiresGOTAccess(const Symbol *sym) {
     return false;
   if (sym->isHidden() || sym->isLocal())
     return false;
-  // With `-Bsymbolic` (or when building an executable) as don't need to use
-  // the GOT for symbols that are defined within the current module.
-  if (sym->isDefined() && (!ctx.arg.shared || ctx.arg.bsymbolic))
+  if (!sym->isDefined())
+    return true;
+  // When building an executable, or with `-Bsymbolic*`, we don't need to use
+  // the GOT for symbols that are defined within the current module, unless the
+  // dynamic list asks for it.
+  if (!ctx.arg.shared)
     return false;
+  if (ctx.arg.bsymbolic == BsymbolicKind::All ||
+      (ctx.arg.bsymbolic == BsymbolicKind::NonWeak && !sym->isWeak()))
+    return sym->inDynamicList;
   return true;
 }
 

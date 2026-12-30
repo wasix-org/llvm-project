@@ -271,6 +271,54 @@ static void readImportFile(StringRef filename) {
       ctx.arg.allowUndefinedSymbols.insert(sym);
 }
 
+// Reads a file for --dynamic-list or --export-dynamic-symbol-list. The format
+// is the one of the ELF linkers, "{ foo; bar*; "baz"; };", without
+// `extern "C++"`.
+static void readDynamicList(StringRef filename) {
+  std::optional<MemoryBufferRef> buf = readFile(filename);
+  if (!buf)
+    return;
+
+  StringRef s = buf->getBuffer();
+  auto next = [&]() -> StringRef {
+    for (;;) {
+      s = s.ltrim();
+      if (s.starts_with("/*"))
+        s = s.substr(std::min(s.find("*/", 2), s.size() - 2) + 2);
+      else if (s.starts_with("#"))
+        s = s.drop_until([](char c) { return c == '\n'; });
+      else
+        break;
+    }
+    size_t len = s.find_first_of("{};/# \t\r\n");
+    if (s.starts_with("\""))
+      len = s.find('"', 1) + 1; // 0 if there is no closing quote
+    else if (len == 0)
+      len = 1;
+    StringRef tok = s.substr(0, len ? len : StringRef::npos);
+    s = s.substr(tok.size());
+    return tok;
+  };
+  auto expect = [&](StringRef want, StringRef tok) {
+    if (tok == want)
+      return true;
+    auto str = [](StringRef t) { return t.empty() ? "EOF" : t; };
+    error(filename + ": " + str(want) + " expected, but got " + str(tok));
+    return false;
+  };
+
+  if (!expect("{", next()))
+    return;
+  StringRef tok = next();
+  for (; tok != "}" && !tok.empty(); tok = next()) {
+    if (!expect(";", next()))
+      return;
+    ctx.arg.dynamicList.push_back(tok);
+  }
+  if (expect("}", tok) && expect(";", next()))
+    expect("", next());
+}
+
 // Returns slices of MB by parsing MB as an archive file.
 // Each slice consists of a member file in the archive.
 std::vector<std::pair<MemoryBufferRef, uint64_t>> static getArchiveMembers(
@@ -528,7 +576,13 @@ static void readConfigs(opt::InputArgList &args) {
       hasZOption(args, "muldefs") ||
       args.hasFlag(OPT_allow_multiple_definition,
                    OPT_no_allow_multiple_definition, false);
-  ctx.arg.bsymbolic = args.hasArg(OPT_Bsymbolic);
+  if (auto *arg = args.getLastArg(OPT_Bno_symbolic, OPT_Bsymbolic_non_weak,
+                                  OPT_Bsymbolic)) {
+    if (arg->getOption().matches(OPT_Bsymbolic_non_weak))
+      ctx.arg.bsymbolic = BsymbolicKind::NonWeak;
+    else if (arg->getOption().matches(OPT_Bsymbolic))
+      ctx.arg.bsymbolic = BsymbolicKind::All;
+  }
   ctx.arg.checkFeatures =
       args.hasFlag(OPT_check_features, OPT_no_check_features, true);
   ctx.arg.compressRelocations = args.hasArg(OPT_compress_relocations);
@@ -817,8 +871,11 @@ static void checkOptions(opt::InputArgList &args) {
     }
   }
 
-  if (ctx.arg.bsymbolic && !ctx.arg.shared) {
-    warn("-Bsymbolic is only meaningful when combined with -shared");
+  if (ctx.arg.bsymbolic != BsymbolicKind::None && !ctx.arg.shared) {
+    warn(Twine(ctx.arg.bsymbolic == BsymbolicKind::All
+                   ? "-Bsymbolic"
+                   : "-Bsymbolic-non-weak") +
+         " is only meaningful when combined with -shared");
   }
 
   if (ctx.isPic) {
@@ -852,6 +909,37 @@ static Symbol *handleUndefined(StringRef name, const char *option) {
   }
 
   return sym;
+}
+
+// An executable exports the symbols that the shared libraries it is linked
+// against refer to, as the ELF linker does. With --export-all there is nothing
+// left to do.
+static void exportSymbolsUsedBySharedFiles() {
+  if (ctx.arg.shared || ctx.arg.relocatable || ctx.arg.exportAll)
+    return;
+  for (const SharedFile *file : ctx.sharedFiles)
+    for (const WasmImport &imp : file->getWasmObj()->imports())
+      if (imp.Module == "GOT.mem" || imp.Module == "GOT.func" ||
+          (imp.Module == defaultModule && (imp.Kind == WASM_EXTERNAL_FUNCTION ||
+                                           imp.Kind == WASM_EXTERNAL_TAG)))
+        ctx.arg.exportedSymbols.insert(imp.Field);
+}
+
+// Set Symbol::inDynamicList. This happens before LTO, which has to keep these
+// symbols, and so before it is known which of them end up being defined.
+static void handleDynamicList() {
+  StringMatcher globs;
+  for (StringRef pattern : ctx.arg.dynamicList) {
+    if (pattern.find_first_of("?*[\"") != StringRef::npos)
+      globs.addPattern(SingleStringMatcher(pattern));
+    else if (Symbol *sym = symtab->find(pattern))
+      sym->inDynamicList = true;
+  }
+  if (globs.empty())
+    return;
+  for (Symbol *sym : symtab->symbols())
+    if (globs.match(sym->getName()))
+      sym->inDynamicList = true;
 }
 
 static void handleLibcall(StringRef name) {
@@ -1336,6 +1424,18 @@ void LinkerDriver::linkerMain(ArrayRef<const char *> argsArr) {
   if (auto *arg = args.getLastArg(OPT_allow_undefined_file))
     readImportFile(arg->getValue());
 
+  // As in the ELF linker, a shared library does not bind references to the
+  // symbols in ctx.arg.dynamicList to its own definitions, whatever -Bsymbolic*
+  // says, and an executable exports them. --dynamic-list is
+  // --export-dynamic-symbol-list plus -Bsymbolic.
+  for (auto *arg : args.filtered(OPT_export_dynamic_symbol))
+    ctx.arg.dynamicList.push_back(arg->getValue());
+  for (auto *arg :
+       args.filtered(OPT_dynamic_list, OPT_export_dynamic_symbol_list))
+    readDynamicList(arg->getValue());
+  if (args.hasArg(OPT_dynamic_list))
+    ctx.arg.bsymbolic = BsymbolicKind::All;
+
   // Fail early if the output file or map file is not writable. If a user has a
   // long link, e.g. due to a large LTO link, they do not wish to run it and
   // find that it failed because there was a mistake in their command-line.
@@ -1366,6 +1466,9 @@ void LinkerDriver::linkerMain(ArrayRef<const char *> argsArr) {
     symtab->addFile(f);
   if (errorCount())
     return;
+
+  exportSymbolsUsedBySharedFiles();
+  handleDynamicList();
 
   // Handle the `--undefined <sym>` options.
   for (auto *arg : args.filtered(OPT_undefined))
