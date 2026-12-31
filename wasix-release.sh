@@ -24,15 +24,6 @@ mkdir -p build-release/lib
 cp -r build/bin build-release
 cp -r build/lib/clang build-release/lib
 
-# Default sysroot for direct `clang --target=wasm32-wasixv2` invocations.
-# Clang auto-loads <normalized-triple>.cfg from the directory of the clang
-# binary; the toolchain is installed at <root>/llvm with sysroots at
-# <root>/sysroot (wasixcc layout), and the canonical WASIX v2 sysroot is the
-# exnref-EH flavor. An explicit --sysroot on the command line overrides this.
-cat > build-release/bin/wasm32-unknown-wasixv2.cfg <<'CFG'
---sysroot=<CFGDIR>/../../sysroot/sysroot-exnref-eh
-CFG
-
 # Remove unneccessary files
 rm -rf build-release/bin/*tblgen*
 rm -rf build-release/bin/llvm-lit*
@@ -46,6 +37,15 @@ if test "$OS" = "windows"; then
     cp "$MINGW_BIN/$dll" build-release/bin
   done
 fi
+
+# Default sysroot for direct `clang --target=wasm32-wasixv2` invocations.
+# Clang auto-loads <normalized-triple>.cfg from the directory of the clang
+# binary. wasixcc installs this toolchain at <root>/llvm-wasixv2 and the WASIX v2
+# sysroots in <root>/sysroot. An explicit --sysroot on the command line overrides
+# this. Written after `strip`, which fails for a text file.
+cat > build-release/bin/wasm32-unknown-wasixv2.cfg <<'CFG'
+--sysroot=<CFGDIR>/../../sysroot/sysroot-wasixv2
+CFG
 
 ls build-release/bin
 
